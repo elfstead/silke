@@ -1,60 +1,30 @@
 import { effect, effectScope, startBatch, endBatch } from 'alien-signals';
 
-// A Node, a primitive type, or a function returning one of those (any for brevity)
-type Child = Node | string | number | boolean | null | undefined | (() => any);
-
-// Receives both attrs and children from JSX parser
-type Props = Record<string, any>;
-
 // Standardized JSX type information automatically used by TypeScript for JSX typechecking
 export declare namespace JSX {
-  type Element = Node;
+  // A Node, a primitive type, a list, or a function returning one of those
+  type Element = Node | string | number | boolean | null | undefined | Element[] | ((...args: any[]) => Element);
 
   interface IntrinsicElements {
-    [elemName: string]: {
-      children?: Child | Child[];
-      [key: string]: any;
-    };
-  }
-
-  interface ElementChildrenAttribute {
-    children: {};
+    [elemName: string]: { [key: string]: any };
   }
 }
 
-// Used for inserting children
-// The hard part is handling signals holding children
-// Then we need to keep track of which children to replace when the signal changes
-// Currently we just purge all children every signal update (dumb approach)
-function insert(parent: Node, child: Child | Child[], marker?: Node | null) {
-  if (child == null || typeof child === 'boolean') return;
+// JSX Elements receive both attrs and children from JSX parser
+export type PropsType = {
+  children?: JSX.Element;
+  [key: string]: any;
+};
 
-  if (Array.isArray(child)) {
-    for (let i = 0; i < child.length; i++) {
-      insert(parent, child[i], marker);
-    }
-  } else if (typeof child === 'function') {
-    const startMarker = document.createTextNode('');
-    const endMarker = document.createTextNode('');
-    parent.insertBefore(endMarker, marker ?? null);
-    parent.insertBefore(startMarker, endMarker);
+// Components are just functions
+export type Component = (props: PropsType) => JSX.Element;
 
-    // Use this to track and clean up (recursive) child effects
-    let stopScope: (() => void) | undefined;
-
-    effect(() => {
-      stopScope?.();
-      while (startMarker.nextSibling && startMarker.nextSibling !== endMarker) {
-        parent.removeChild(startMarker.nextSibling);
-      }
-        
-      stopScope = effectScope(() => insert(parent, child(), endMarker));
-    });
-  } else if (child instanceof Node) {
-    parent.insertBefore(child, marker ?? null);
-  } else {
-    parent.insertBefore(document.createTextNode(String(child)), marker ?? null);
-  }
+export function normalize(el: JSX.Element): Node[] {
+  if (el == null || typeof el === 'boolean') return [];
+  if (Array.isArray(el)) return el.flatMap(normalize);
+  if (typeof el === 'function') return normalize(el());
+  if (el instanceof Node) return [el];
+  return [document.createTextNode(String(el))];
 }
 
 // The main function for what it's all about
@@ -65,14 +35,16 @@ function insert(parent: Node, child: Child | Child[], marker?: Node | null) {
 // Signals will cause attributes to be updated automatically
 // We can add more directives, or let users add custom ones, in a future version
 export function jsx(
-  type: keyof HTMLElementTagNameMap | Function,
-  props: Props | null
-): Node {
+  type: keyof HTMLElementTagNameMap | Component,
+  props: PropsType | null,
+): JSX.Element {
+  // Components must defer invocation until they are to be inserted
+  // This is so effect scopes can be cleaned up if the component is removed
   if (typeof type === 'function') {
-    return type(props || {});
+    return () => type(props || {});
   }
 
-  const { children, ...attrs } = props || {};
+  const { children, ...attrs } = (props || {});
   const el = document.createElement(type);
 
   for (const [key, value] of Object.entries(attrs)) {
@@ -108,7 +80,14 @@ export function jsx(
     }
   }
 
-  insert(el, children);
+  let stopScope: (() => void) | undefined;
+  effect(() => {
+    stopScope?.();
+    stopScope = effectScope(() => {
+      const nodes = normalize(children);
+      el.replaceChildren(...nodes);
+    });
+  });
 
   return el;
 }
@@ -119,8 +98,9 @@ export const jsxs = jsx;
 export const jsxDEV = jsx;
 
 // Obligatory first party 'Fragment' component
-export function Fragment(props: { children?: any }): DocumentFragment {
+export function Fragment(props: { children?: JSX.Element }): DocumentFragment {
   const fragment = document.createDocumentFragment();
-  insert(fragment, props.children);
+  const nodes = normalize(props.children);
+  fragment.append(...nodes);
   return fragment;
 }

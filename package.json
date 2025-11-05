@@ -1,18 +1,20 @@
 {
   "name": "silke",
   "version": "0.1.0",
-  "module": "index.ts",
+  "module": "src/index.ts",
   "type": "module",
-  "workspaces": [
-    "packages/*"
-  ],
   "devDependencies": {
     "@types/bun": "latest"
   },
   "peerDependencies": {
-    "typescript": "^5"
+    "typescript": "^5.9.3"
   },
   "dependencies": {
-    "@silke/core": "workspace:*"
+    "alien-signals": "^3.0.3"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./jsx-runtime": "./src/jsx.ts",
+    "./jsx-dev-runtime": "./src/jsx.ts"
   }
 }

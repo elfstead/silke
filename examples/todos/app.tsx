@@ -1,4 +1,4 @@
-import { signal } from '@silke/core';
+import { signal, For, effect } from 'silke';
 
 type Todo = { text: string, completed: boolean };
 
@@ -6,7 +6,7 @@ function Todo(props: { todo: Todo, toggle: () => void, delete: () => void }) {
   return (
     <li>
       <button onClick={props.delete}>X</button>
-      <h3 style={props.todo.completed ? "text-decoration: line-through;" : ""} >{props.todo.text}</h3>
+      <h3 style={() => props.todo.completed ? "text-decoration: line-through;" : ""} >{props.todo.text}</h3>
       <input type="checkbox" $checked={props.todo.completed} onChange={props.toggle}/>
     </li>
   );
@@ -14,6 +14,7 @@ function Todo(props: { todo: Todo, toggle: () => void, delete: () => void }) {
 
 function App() {
   const todos = signal<Todo[]>([]);
+  effect(() => console.log(todos()));
   const input = signal<HTMLInputElement | null>(null);
   const handleSubmit = (e: Event) => {
     e.preventDefault();
@@ -23,7 +24,7 @@ function App() {
   const toggleTodo = (i: number) => {
     return () => {
       const newTodos = [...todos()];
-      newTodos[i]!.completed = !newTodos[i]!.completed;
+      newTodos[i]! = { ...newTodos[i]!, completed: !newTodos[i]!.completed };
       todos(newTodos);
     }
   }
@@ -43,9 +44,13 @@ function App() {
         <button type="submit">Add</button>
       </form>
       <ul>
-        {() => todos().map((todo, i) => (
-          <Todo todo={todo} toggle={toggleTodo(i)} delete={deleteTodo(i)}/>
-        ))}
+        <For each={todos}>
+          {(item, i) => {
+            return (
+              <Todo todo={item} toggle={toggleTodo(i)} delete={deleteTodo(i)}/>
+            )
+          }}
+        </For>
       </ul>
     </div>
   );
@@ -53,6 +58,4 @@ function App() {
 
 const root = document.getElementById('app');
 
-if (root) {
-  root.appendChild(<App /> as Node);
-}
+root!.appendChild(App() as Node);

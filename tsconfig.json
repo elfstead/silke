@@ -6,7 +6,7 @@
     "module": "Preserve",
     "moduleDetection": "force",
     "jsx": "react-jsx",
-    "jsxImportSource": "@silke/core",
+    "jsxImportSource": "silke",
     "allowJs": true,
 
     // Bundler mode
