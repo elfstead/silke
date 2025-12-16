@@ -1,88 +1,73 @@
 import { effect, effectScope } from 'alien-signals';
-import { normalize, type JSX } from './jsx';
+import { normalize, onRender } from './jsx';
+import reconcileArrays from './reconcile';
 
-type ForProps<T> = {
-  each: () => T[];
-  children: (item: T, index: number) => JSX.Element;
-};
-
-export function For<T>(props: ForProps<T>): DocumentFragment {
-  const fragment = document.createDocumentFragment();
-  const marker = document.createTextNode('');
-  fragment.appendChild(marker);
-
-  type RenderedBlock = {
-    scope: () => void;
-    nodes: Node[];
-    item: T;
-  };
-
-  let renderedBlocks: RenderedBlock[] = [];
+/**
+ * This is the master reconciliation logic for keyed lists.
+ * It's what gets registered by the <For> component.
+ */
+function keyedReconcile<T>(
+  parent: Node,
+  startMarker: Node,
+  endMarker: Node | null,
+  list: () => T[],
+  render: (item: T) => any,
+) {
+  let itemMap = new Map<T, { nodes: Node[], disposer: () => void }>();
 
   effect(() => {
-    const parent = marker.parentNode || fragment;
-    const newItems = props.each();
-    const renderFn = props.children;
+    const newItems = list();
+    const newNodes: Node[] = [];
+    const newMap = new Map<T, { nodes: Node[], disposer: () => void }>();
 
-    // Unkeyed Reconciliation Logic
-    for (let i = 0; i < newItems.length; i++) {
-      const newItem = newItems[i]!;
-      if (i < renderedBlocks.length) {
-        // UPDATE
-        const block = renderedBlocks[i]!;
-        if (block.item !== newItem) {
-          block.scope();
-
-          const newScope = effectScope(() => {
-            const newNodes = normalize(renderFn(newItem, i));
-            const anchor = (renderedBlocks[i + 1]?.nodes[0]) || marker;
-            const parentNode = block.nodes[0]?.parentNode;
-
-            if (parentNode) {
-              block.nodes.forEach(node => parentNode.removeChild(node));
-              for (const node of newNodes) {
-                parentNode.insertBefore(node, anchor);
-              }
-            }
-            block.nodes = newNodes;
-          });
-
-          block.scope = newScope;
-          block.item = newItem;
-        }
-      } else {
-        // ADD
-        let nodes: Node[];
+    // Build the new list of nodes
+    for (const item of newItems) {
+      let memo = itemMap.get(item);
+      if (!memo) {
+        // Item is new, create its nodes and scope
         const scope = effectScope(() => {
-          nodes = normalize(renderFn(newItem, i));
+          const element = render(item);
+          const nodes = normalize(element);
+          memo = { nodes: nodes.length > 0 ? nodes : [document.createComment('placeholder')], disposer: scope.stop };
         });
-        const block: RenderedBlock = {
-          nodes: nodes!,
-          scope,
-          item: newItem,
-        };
+      }
+      newNodes.push(...memo!.nodes);
+      newMap.set(item, memo!);
+    }
 
-        for (const node of block.nodes) {
-          parent.insertBefore(node, marker);
-        }
-        renderedBlocks.push(block);
+    // Dispose of scopes for items that are no longer in the list
+    for (const [item, memo] of itemMap.entries()) {
+      if (!newMap.has(item)) {
+        memo.disposer();
       }
     }
 
-    // REMOVE
-    if (newItems.length < renderedBlocks.length) {
-      const realParent = marker.parentNode;
-      if (realParent) {
-        for (let i = newItems.length; i < renderedBlocks.length; i++) {
-          const block = renderedBlocks[i]!;
-          block.scope();
-          block.nodes.forEach(node => realParent.removeChild(node));
-        }
-        renderedBlocks.length = newItems.length;
-      }
+    // Get the current nodes from the DOM for diffing
+    const currentNodes: Node[] = [];
+    let currentNode = startMarker.nextSibling;
+    while(currentNode && currentNode !== endMarker) {
+        currentNodes.push(currentNode);
+        currentNode = currentNode.nextSibling;
     }
+
+    // Patch the DOM
+    reconcileArrays(parent, currentNodes, newNodes, endMarker);
+
+    itemMap = newMap;
   });
-
-  return fragment;
 }
 
+/**
+ * The <For> component. It uses the `onRender` hook to register its custom,
+ * high-performance reconciliation logic and then returns null.
+ */
+export function For<T>(props: { each: () => T[], children: (item: T) => any }) {
+  const { each, children } = props;
+  const renderFn = Array.isArray(children) ? children[0] : children;
+
+  onRender((parent, startNode, endNode) => {
+    keyedReconcile(parent, startNode, endNode, each, renderFn);
+  });
+
+  return null;
+}

@@ -19,12 +19,56 @@ export type PropsType = {
 // Components are just functions
 export type Component = (props: PropsType) => JSX.Element;
 
-export function normalize(el: JSX.Element): Node[] {
-  if (el == null || typeof el === 'boolean') return [];
-  if (Array.isArray(el)) return el.flatMap(normalize);
-  if (typeof el === 'function') return normalize(el());
-  if (el instanceof Node) return [el];
-  return [document.createTextNode(String(el))];
+// Used for inserting children
+// The hard part is handling signals holding children
+// Then we need to keep track of which children to replace when the signal changes
+// Currently we just purge all children every signal update (dumb approach)
+function insert(parent: Node, child: JSX.Element, marker?: Node | null) {
+  if (child == null || typeof child === 'boolean') return;
+
+  if (Array.isArray(child)) {
+    for (let i = 0; i < child.length; i++) {
+      insert(parent, child[i], marker);
+    }
+  } else if (typeof child === 'function') {
+    const startMarker = document.createTextNode('');
+    const endMarker = document.createTextNode('');
+    parent.insertBefore(endMarker, marker ?? null);
+    parent.insertBefore(startMarker, endMarker);
+
+    // Use this to track and clean up (recursive) child effects
+    let stopScope: (() => void) | undefined;
+
+    effect(() => {
+      stopScope?.();
+
+      stopScope = effectScope(() => {                                                             
+         const value = child(); // Get the new value (e.g., array of nodes from <For>)
+                                                                                                   
+         // The reconciler works on arrays. Coerce single items into an array.                     
+         const newNodes = Array.isArray(value) ? value : normalize(value);                         
+                                                                                                   
+         // Get the current nodes between the markers                                              
+         const currentNodes: Node[] = [];                                                          
+        let currentNode = startMarker.nextSibling;                                                         while(currentNode && currentNode !== endMarker) {                                         
+             currentNodes.push(currentNode);                                                       
+             currentNode = currentNode.nextSibling;                                                
+         }                                                                                         
+                                                                                                   
+         stopScope = effectScope(() => insert(parent, child(), endMarker));                          
+           // Call the smart reconciler to patch the DOM                                             
+           reconcileArrays(parent, currentNodes, newNodes, endMarker);              
+      while (startMarker.nextSibling && startMarker.nextSibling !== endMarker) {
+        parent.removeChild(startMarker.nextSibling);
+      }
+        
+      stopScope = effectScope(() => insert(parent, child(), endMarker));
+    });
+  } else if (child instanceof Node) {
+    parent.insertBefore(child, marker ?? null);
+  } else {
+    parent.insertBefore(document.createTextNode(String(child)), marker ?? null);
+  }
 }
 
 // The main function for what it's all about
@@ -80,15 +124,8 @@ export function jsx(
     }
   }
 
-  let stopScope: (() => void) | undefined;
-  effect(() => {
-    stopScope?.();
-    stopScope = effectScope(() => {
-      const nodes = normalize(children);
-      el.replaceChildren(...nodes);
-    });
-  });
-
+  insert(el, children);
+  
   return el;
 }
 
@@ -100,7 +137,6 @@ export const jsxDEV = jsx;
 // Obligatory first party 'Fragment' component
 export function Fragment(props: { children?: JSX.Element }): DocumentFragment {
   const fragment = document.createDocumentFragment();
-  const nodes = normalize(props.children);
-  fragment.append(...nodes);
+  insert(fragment, props.children);
   return fragment;
 }
